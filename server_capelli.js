@@ -598,6 +598,22 @@ async function obtenerDatosUbicacion(locationId) {
   return defaults;
 }
 
+// 💬 Precio del mensaje. En un turno pagado con saldo (Members Club de
+// VALTIER) aclara cuánto salió del saldo y cuánto le queda; si no, es el
+// precio de siempre. Misma lógica que precioParaWhatsApp en la app
+// (src/utils/membresiaSaldo.js).
+function precioParaWhatsApp(reserva) {
+  const total = Number(reserva?.totalPrice) || 0;
+  const s = reserva?.saldo;
+  if (!s || !(Number(s.saldoAplicado) > 0 || Number(s.peinadosIncluidos) > 0 || s.vipIncluido)) return reserva?.totalPrice || '0';
+  const gs = (n) => `${Number(n).toLocaleString('es-PY')} Gs`;
+  const partes = [total === 0
+    ? 'pagado con tu saldo'
+    : Number(s.saldoAplicado) > 0 ? `${gs(s.saldoAplicado)} pagados con tu saldo` : 'con tu membresía'];
+  if (s.saldoRestante !== undefined && s.saldoRestante !== null) partes.push(`te quedan ${gs(s.saldoRestante)}`);
+  return `${total.toLocaleString('es-PY')} (${partes.join(' · ')})`;
+}
+
 function formatearReserva(reserva) {
   const dateObj = new Date(reserva.date + 'T00:00:00');
   const formattedDate = dateObj.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
@@ -607,7 +623,7 @@ function formatearReserva(reserva) {
   const groupId      = reserva.bookingGroupId || reserva.id || '';
   const tId          = groupId ? String(groupId).slice(-5) : '-----';
   const serviceName  = reserva.services?.length > 0 ? reserva.services.map(s => s.name).join(', ') : 'Servicio de barbería';
-  const servicePrice = reserva.totalPrice || '0';
+  const servicePrice = precioParaWhatsApp(reserva);
   return { clientName, timeStr, barberName, groupId, tId, serviceName, servicePrice, formattedDate };
 }
 
