@@ -605,12 +605,15 @@ async function obtenerDatosUbicacion(locationId) {
 function precioParaWhatsApp(reserva) {
   const total = Number(reserva?.totalPrice) || 0;
   const s = reserva?.saldo;
-  if (!s || !(Number(s.saldoAplicado) > 0 || Number(s.peinadosIncluidos) > 0 || s.vipIncluido)) return reserva?.totalPrice || '0';
+  if (!s || !(Number(s.saldoAplicado) > 0 || Number(s.peinadosIncluidos) > 0 || s.vipIncluido || Number(s.adicionalVip) > 0)) return reserva?.totalPrice || '0';
   const gs = (n) => `${Number(n).toLocaleString('es-PY')} Gs`;
-  const partes = [total === 0
-    ? 'pagado con tu saldo'
-    : Number(s.saldoAplicado) > 0 ? `${gs(s.saldoAplicado)} pagados con tu saldo` : 'con tu membresía'];
-  if (s.saldoRestante !== undefined && s.saldoRestante !== null) partes.push(`te quedan ${gs(s.saldoRestante)}`);
+  const partes = [];
+  if (Number(s.saldoAplicado) > 0) partes.push(total === 0 ? 'pagado con tu saldo' : `${gs(s.saldoAplicado)} pagados con tu saldo`);
+  else if (total === 0) partes.push('incluido en tu membresía');
+  if (Number(s.peinadosIncluidos) > 0) partes.push('peinado incluido');
+  if (s.vipIncluido) partes.push('sala VIP incluida');
+  else if (Number(s.adicionalVip) > 0) partes.push(`sala VIP ${gs(s.adicionalVip)}`);
+  if (s.saldoRestante !== undefined && s.saldoRestante !== null) partes.push(`te quedan ${gs(s.saldoRestante)} de saldo`);
   return `${total.toLocaleString('es-PY')} (${partes.join(' · ')})`;
 }
 
