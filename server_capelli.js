@@ -82,6 +82,8 @@ async function obtenerTemplates() {
       confirmadaAuto: plantillaPropia(t.autoConfirmed, plantillaPropia(t.confirmed, TEMPLATES_DEFAULT.confirmada)),
       cancelada:      plantillaPropia(t.cancelled, TEMPLATES_DEFAULT.cancelada),
       recordatorio:   plantillaPropia(t.reminder,  TEMPLATES_DEFAULT.recordatorio),
+      // "Recordatorio para socios" (SuperAdmin → Bots); vacío = el recordatorio normal
+      recordatorioSocio: plantillaPropia(t.reminderMember, ''),
       calificacion:   plantillaPropia(t.rating,    TEMPLATES_DEFAULT.calificacion),
       agradecimiento: plantillaPropia(t.thanks,    TEMPLATES_DEFAULT.agradecimiento),
     };
@@ -617,6 +619,30 @@ function precioParaWhatsApp(reserva) {
   return `${total.toLocaleString('es-PY')} (${partes.join(' · ')})`;
 }
 
+// ⭐ Turno de socio con saldo (Members Club de VALTIER): mismo criterio que
+// precioParaWhatsApp. Devuelve los datos de la membresía para la plantilla
+// y el texto de socio, o null si es un turno común. Sin lecturas: todo
+// viene en la reserva (saldo + membershipPlanName).
+function datosSocio(reserva) {
+  const s = reserva?.saldo;
+  if (!s || !(Number(s.saldoAplicado) > 0 || Number(s.peinadosIncluidos) > 0 || s.vipIncluido || Number(s.adicionalVip) > 0)) return null;
+  const miles = (n) => (Number(n) || 0).toLocaleString('es-PY');
+  const incluye = [];
+  if (Number(s.peinadosIncluidos) > 0) incluye.push(Number(s.peinadosIncluidos) === 1 ? 'Peinado incluido' : `${s.peinadosIncluidos} peinados incluidos`);
+  if (s.vipIncluido) incluye.push('Sala VIP incluida en tu plan');
+  else if (Number(s.adicionalVip) > 0) incluye.push(`Sala VIP (Gs ${miles(s.adicionalVip)} adicional)`);
+  const restante = s.saldoRestante !== undefined && s.saldoRestante !== null ? Number(s.saldoRestante) || 0 : null;
+  return {
+    plan: String(reserva.membershipPlanName || '').trim() || 'Members Club',
+    saldoUsado: miles(s.saldoAplicado),
+    aPagar: miles(reserva.totalPrice),
+    incluye: incluye.length ? incluye.join(' · ') : 'Solo el servicio',
+    saldoRestante: restante === null ? '-' : miles(restante),
+    // Al cancelar no se descontó nada: vuelve lo que este turno tenía apartado
+    saldoSiCancela: restante === null ? null : miles(restante + (Number(s.saldoAplicado) || 0)),
+  };
+}
+
 function formatearReserva(reserva) {
   const dateObj = new Date(reserva.date + 'T00:00:00');
   const formattedDate = dateObj.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
@@ -818,7 +844,16 @@ async function enviarRespuestaWhatsApp(reserva, nuevoEstado, numeroMeta, esInici
   // activar el flag para más empresas.
   if (usarTextoLibre) {
     const textos = await obtenerTextos();
-    let mensaje = textoPersonalizado(textos, nuevoEstado === 'confirmed' ? 'confirmed' : 'cancelled',
+    let mensaje = null;
+    // ⭐ Socio con saldo que cancela: se le aclara que no se descontó nada
+    // ("Cancelación de socio" en SuperAdmin → Bots, o este texto de base)
+    const socio = nuevoEstado === 'cancelled' ? datosSocio(reserva) : null;
+    if (socio && socio.saldoSiCancela !== null) {
+      const vars = { cliente: clientName, local: shopName, fecha: formattedDate, hora: timeStr, barbero: barberName, servicio: serviceName, plan: socio.plan, saldo: socio.saldoSiCancela, ticket: tId, link: shopUrl };
+      mensaje = textoPersonalizado(textos, 'cancelledMember', vars)
+        || `Reserva cancelada ❌\nHola ${clientName} 👋\n\nTu turno en ${shopName} fue cancelado.\n\n🗓 Fecha: ${formattedDate}\n⏰ Hora: ${timeStr}\n✂️ Servicio: ${serviceName}\n\n⭐ No se descontó nada de tu saldo ${socio.plan}: seguís teniendo Gs ${socio.saldoSiCancela} disponibles.\n\nPodés reagendar cuando quieras 👇\n📲 ${shopUrl}\n\n¡Hasta pronto! 🙌`;
+    }
+    if (!mensaje) mensaje = textoPersonalizado(textos, nuevoEstado === 'confirmed' ? 'confirmed' : 'cancelled',
       { cliente: clientName, local: shopName, fecha: formattedDate, hora: timeStr, barbero: barberName, servicio: serviceName, precio: servicePrice, ticket: tId, ubicacion: mapLink, link: shopUrl });
     if (!mensaje && nuevoEstado === 'confirmed') {
       mensaje = `¡Turno Confirmado!\n¡Hola ${clientName}! 💈\n\nConfirmaste tu turno en ${shopName} 🙌\n\n🗓 Fecha: ${formattedDate}\n⏰ Hora: ${timeStr} hs\n👨\u200d🦱 Barbero: ${barberName}\n✂️ Servicio: ${serviceName}\n💰 Precio: Gs ${servicePrice}\n🎫 Ticket: #${tId}\n\n📍 Ubicación: ${mapLink}\n\n¡Te esperamos! 🙌\nPlataforma Gestionada por Barber Go`;
@@ -844,6 +879,17 @@ async function enviarRecordatorioWhatsApp(reserva) {
   const { clientName, timeStr, barberName, tId, serviceName, servicePrice, formattedDate } = formatearReserva(reserva);
   const cleanPhone = normalizarNumeroPY(reserva.client?.phone);
   const TEMPLATES = await obtenerTemplates();
+  // ⭐ Socio con saldo + plantilla de socio cargada → recordatorio con el
+  // detalle de la membresía. Si Meta la rechaza (nombre, idioma o cantidad
+  // de variables), cae en el recordatorio normal para que igual le llegue.
+  const socio = datosSocio(reserva);
+  if (socio && TEMPLATES.recordatorioSocio) {
+    const ok = await enviarTemplate(cleanPhone, TEMPLATES.recordatorioSocio,
+      [clientName, shopName, formattedDate, timeStr, barberName, serviceName, socio.plan, socio.saldoUsado, socio.aPagar, socio.incluye, socio.saldoRestante, tId, mapLink],
+      COMPANY_ID, false, true, 'recordatorio');
+    if (ok) return;
+    console.log(`⚠️ [Capelli] Recordatorio de socio '${TEMPLATES.recordatorioSocio}' falló, mando el normal`);
+  }
   await enviarTemplate(cleanPhone, TEMPLATES.recordatorio, [clientName, shopName, formattedDate, timeStr, barberName, serviceName, servicePrice, tId, mapLink], COMPANY_ID, false, true, 'recordatorio');
 }
 
