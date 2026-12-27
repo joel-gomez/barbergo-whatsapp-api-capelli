@@ -1580,6 +1580,8 @@ cron.schedule('*/2 * * * *', async () => {
         const reserva = doc.data();
         const creado = reserva.createdAt?.toDate ? reserva.createdAt.toDate() : null;
         if (!creado || creado > quinceMinAtras) continue; // todavía no pasaron los 15 min
+        // 🧾 Subió el comprobante desde la web: espera a que el local lo revise
+        if (reserva.comprobanteSubido) continue;
 
         const groupId = reserva.bookingGroupId;
         if (groupId) {
