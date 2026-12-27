@@ -847,8 +847,15 @@ async function enviarRespuestaWhatsApp(reserva, nuevoEstado, numeroMeta, esInici
     let mensaje = null;
     // ⭐ Socio con saldo que cancela: se le aclara que no se descontó nada
     // ("Cancelación de socio" en SuperAdmin → Bots, o este texto de base)
-    const socio = nuevoEstado === 'cancelled' ? datosSocio(reserva) : null;
-    if (socio && socio.saldoSiCancela !== null) {
+    const socio = datosSocio(reserva);
+    // ⭐ Socio que confirma: el detalle de su saldo en vez del precio
+    // ("Confirmación de socio" en SuperAdmin → Bots, o este texto de base)
+    if (socio && nuevoEstado === 'confirmed') {
+      const vars = { cliente: clientName, local: shopName, fecha: formattedDate, hora: timeStr, barbero: barberName, servicio: serviceName, plan: socio.plan, saldoUsado: socio.saldoUsado, aPagar: socio.aPagar, incluye: socio.incluye, saldoRestante: socio.saldoRestante, ticket: tId, ubicacion: mapLink };
+      mensaje = textoPersonalizado(textos, 'confirmedMember', vars)
+        || `¡Turno confirmado! ✅\n¡Hola ${clientName}! 💈\n\nConfirmaste tu turno en ${shopName} 🙌\n\n🗓 Fecha: ${formattedDate}\n⏰ Hora: ${timeStr} hs\n👨\u200d🦱 Profesional: ${barberName}\n✂️ Servicio: ${serviceName}\n\n⭐ Tu membresía ${socio.plan}\n• Se descuenta de tu saldo: Gs ${socio.saldoUsado}\n• A pagar en el local: Gs ${socio.aPagar}\n• Incluye: ${socio.incluye}\n• Saldo disponible después del turno: Gs ${socio.saldoRestante}\n\n🎫 Ticket: #${tId}\n📍 Ubicación: ${mapLink}\n\n¡Te esperamos! 🔥`;
+    }
+    if (socio && nuevoEstado === 'cancelled' && socio.saldoSiCancela !== null) {
       const vars = { cliente: clientName, local: shopName, fecha: formattedDate, hora: timeStr, barbero: barberName, servicio: serviceName, plan: socio.plan, saldo: socio.saldoSiCancela, ticket: tId, link: shopUrl };
       mensaje = textoPersonalizado(textos, 'cancelledMember', vars)
         || `Reserva cancelada ❌\nHola ${clientName} 👋\n\nTu turno en ${shopName} fue cancelado.\n\n🗓 Fecha: ${formattedDate}\n⏰ Hora: ${timeStr}\n✂️ Servicio: ${serviceName}\n\n⭐ No se descontó nada de tu saldo ${socio.plan}: seguís teniendo Gs ${socio.saldoSiCancela} disponibles.\n\nPodés reagendar cuando quieras 👇\n📲 ${shopUrl}\n\n¡Hasta pronto! 🙌`;
